@@ -3,12 +3,13 @@ import rclpy
 from rclpy.node import Node
 
 from geometry_msgs.msg import TwistStamped
-from ardupilot_msgs.srv import ArmMotors
-from mavros_msgs.srv import SetMode
 from functools import partial
-from mavros_msgs.msg import State
-from mavros_msgs.srv import CommandTOL
 
+#drone topics and services
+from mavros_msgs.srv import CommandTOL
+from mavros_msgs.srv import CommandBool
+from mavros_msgs.srv import SetMode
+from mavros_msgs.msg import State
 
 class MoveDrone(Node):
     def __init__(self):
@@ -22,27 +23,51 @@ class MoveDrone(Node):
         self.takeoff = False
 
         #create ROS2 services client using topic and type
-        self.arm_client = self.create_client(ArmMotors, "/ap/v1/arm_motors")
+        self.arm_client = self.create_client(CommandBool, "/mavros/cmd/arming")
         self.flight_mode_client = self.create_client(SetMode, "/mavros/set_mode")
+        # self.flight_mode_client = self.create_client(ModeSwitch, "/ap/v1/mode_switch")
         self.takeoff_client = self.create_client(CommandTOL, "/mavros/cmd/takeoff")
 
         #create publisher given type, topic and buffer
         self.cmd_vel_pub = self.create_publisher(TwistStamped, "/ap/v1/cmd_vel", 10)
 
-        #creat subscriber
+        #create subscriber
+        #why did the topic change from /mavros/state to /state?
         self.state_subscriber = self.create_subscription(State, "/mavros/state", self.state_callback, 10)
+        # self.state_subscriber = self.create_subscription(Status, "/ap/v1/status", self.state_callback, 10)
 
         #timer ensures the node executes a function at a repeated interval
-        self.timer = self.create_timer(0.2, self.send_velocity_commad)
+        self.timer = self.create_timer(0.2, self.takeoff_commad)
         #prints the message in terminal
 
         self.get_logger().info("MoveDrone has started")
 
     #uses State to check if drone armed
-    def send_velocity_commad(self):
-        if self.armed == True and self.mode == "GUIDED":
-            if self.takeoff == False and self.takeoff_service_pending == False:
+    def takeoff_commad(self):
+        # print(self.armed, self.mode, self.flight_mode_service_pending)
+
+        if self.mode != "GUIDED":
+            if self.flight_mode_service_pending == False:
+                #change drone flight mode
+                self.call_flight_mode_service("GUIDED")
+
+
+        #check if any service requests pending
+        elif self.armed == False:
+            if self.arm_motors_service_pending == False:
+                #arm drone if not already armed
+                self.call_arm_motors_service(True)
+
+        # print(self.armed, self.mode, self.takeoff_service_pending)
+
+        elif self.takeoff == False:
+            if self.takeoff_service_pending == False:
                 self.call_takeoff_service(2.0)
+
+        #stop repeating once drone takes off
+        if self.takeoff == True:
+            self.timer.cancel()
+
 
             # else:
             #     msg = TwistStamped()
@@ -62,15 +87,39 @@ class MoveDrone(Node):
             #     #send changes 
             #     self.cmd_vel_pub.publish(msg)
 
-        else:
-            #check if any service requests pending
-            if (self.arm_motors_service_pending == False and self.armed == False and self.takeoff == False):
-                #arm drone if not already armed
-                self.call_arm_motors_service(True)
 
-            if (self.flight_mode_service_pending == False and self.mode != "GUIDED" and self.takeoff == False):
-                #change drone flight mode
-                self.call_flight_mode_service("GUIDED")
+    # def send_velocity_commad(self):
+    #     if self.armed == True and self.mode == "GUIDED":
+    #         if self.takeoff == False and self.takeoff_service_pending == False:
+    #             self.call_takeoff_service(2.0)
+
+    #         # else:
+    #         #     msg = TwistStamped()
+    #         #     #make changes to topic type TwistStamped 
+
+    #         #     msg.header.stamp = self.get_clock().now().to_msg()
+    #         #     msg.header.frame_id = "base_link"
+
+    #         #     # msg.twist.linear.x = 0
+    #         #     # msg.twist.linear.y = 0
+    #         #     msg.twist.linear.z = 1.0
+
+    #         #     # msg.twist.angular.x = 0
+    #         #     # msg.twist.angular.y = 0
+    #         #     # msg.twist.angular.z = 0
+
+    #         #     #send changes 
+    #         #     self.cmd_vel_pub.publish(msg)
+
+    #     else:
+    #         #check if any service requests pending
+    #         if (self.arm_motors_service_pending == False and self.armed == False and self.takeoff == False):
+    #             #arm drone if not already armed
+    #             self.call_arm_motors_service(True)
+
+    #         if (self.flight_mode_service_pending == False and self.mode != "GUIDED" and self.takeoff == False):
+    #             #change drone flight mode
+    #             self.call_flight_mode_service("GUIDED")
 
     #use arm motors service to arm motors
     def call_arm_motors_service(self, arm):
@@ -82,10 +131,10 @@ class MoveDrone(Node):
             self.get_logger().warn("Waiting for arm_motors_service...")
 
         #create request object for the SetPen service
-        request = ArmMotors.Request()
+        request = CommandBool.Request()
 
         #assign values to each attributes
-        request.arm = arm
+        request.value = arm
 
         #async sends the request without forcing the program to wait
         #result is the result of an operation that hasnt finished yet
@@ -95,7 +144,6 @@ class MoveDrone(Node):
         #do callback_set_pen()
         future.add_done_callback(partial(self.callback_check, "arm_motors_service"))
 
-        self.arm = True
 
     #use service to change flight modes
     def call_flight_mode_service(self, custom_mode):
@@ -117,8 +165,6 @@ class MoveDrone(Node):
 
         #this means that once the service request is finished
         future.add_done_callback(partial(self.callback_check, "flight_mode_service"))
-
-        self.mode = "GUIDED"
 
     #takeoff once armed and in guided mode
     def call_takeoff_service(self, altitude):
@@ -143,31 +189,29 @@ class MoveDrone(Node):
         #do callback_set_pen()
         future.add_done_callback(partial(self.callback_check,"takeoff_service"))
 
-        self.takeoff = True
+    # def call_service(self, attribute, service):
+    #     #helps stop more requests while one is pending
+    #     self.service_pending = True
 
-    def call_service(self, attribute, service):
-        #helps stop more requests while one is pending
-        self.service_pending = True
+    #     #wait for up to one second before printing Waiting for service
+    #     while not self.service_client.wait_for_service(1.0):
+    #         self.get_logger().warn("Waiting for {}...".format(service))
 
-        #wait for up to one second before printing Waiting for service
-        while not self.service_client.wait_for_service(1.0):
-            self.get_logger().warn("Waiting for {}...".format(service))
+    #     #create request object for the SetPen service
+    #     request = CommandTOL.Request()
 
-        #create request object for the SetPen service
-        request = CommandTOL.Request()
+    #     #assign values to each attributes
+    #     request.altitude = altitude
 
-        #assign values to each attributes
-        request.altitude = altitude
+    #     #async sends the request without forcing the program to wait
+    #     #result is the result of an operation that hasnt finished yet
+    #     future = self.takeoff_client.call_async(request)
 
-        #async sends the request without forcing the program to wait
-        #result is the result of an operation that hasnt finished yet
-        future = self.takeoff_client.call_async(request)
+    #     #this means that once the service request is finished
+    #     #do callback_set_pen()
+    #     future.add_done_callback(partial(self.callback_check,"takeoff_service"))
 
-        #this means that once the service request is finished
-        #do callback_set_pen()
-        future.add_done_callback(partial(self.callback_check,"takeoff_service"))
-
-        self.takeoff = True
+    #     self.takeoff = True
 
 
     #runs after service request finished
@@ -186,22 +230,25 @@ class MoveDrone(Node):
         #turn off pending flags for the request
         if service == "arm_motors_service":
             self.arm_motors_service_pending = False
-            self.armed = True
 
         elif service == "takeoff_service":
             self.takeoff_service_pending = False
-            self.takeoff = True
+
+            if response is not None:
+                self.takeoff = response.success
 
         elif service == "flight_mode_service":
             self.flight_mode_service_pending = False
-            self.mode = "GUIDED"
 
+        #note how only takeoff requires a response as the other services are check with state_callback()
 
 
     #check state
     def state_callback(self, msg: State):
         prev_mode = self.mode
         self.mode = msg.mode
+
+        # print(prev_mode, self.mode)
 
         if prev_mode != self.mode:
             self.get_logger().info("Drone mode changed to {} from {}!".format(self.mode, prev_mode))
@@ -227,5 +274,3 @@ def main(args=None):
     rclpy.spin(node)
     
     rclpy.shutdown()
-    
-test
