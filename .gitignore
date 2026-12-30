@@ -16,14 +16,14 @@ src/ardupilot_gazebo/
 src/ardupilot_gz/
 src/ardupilot_sitl_models/
 src/build/
-src/drone_controller/
+#src/drone_controller/
 src/install/
 src/log/
 src/micro_ros_agent/
 src/micro_ros_msgs/
 src/ros_gz/
 src/sdformat_urdf/
-src/test_controller/
+#src/test_controller/
 src/drone_controller.zip
 src/ros2.jazzy.repos
 src/ros2.jazzy.repos.1
